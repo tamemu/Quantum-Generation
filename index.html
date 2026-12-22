@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>量子乱数 ロト・ナンバーズ生成器</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121933;
+      --panel2: #1a2345;
+      --text: #eef2ff;
+      --muted: #a9b4d0;
+      --accent: #7dd3fc;
+      --ok: #86efac;
+      --warn: #fbbf24;
+      --danger: #fca5a5;
+      --border: rgba(255,255,255,.12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: linear-gradient(180deg, #09101d 0%, #0b1020 100%);
+      color: var(--text);
+    }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 16px; }
+    .title { font-size: clamp(22px, 4vw, 34px); font-weight: 800; margin: 0 0 8px; }
+    .sub { color: var(--muted); margin: 0 0 18px; line-height: 1.6; font-size: 14px; }
+    .grid { display: grid; grid-template-columns: 1.1fr .9fr; gap: 16px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: rgba(18,25,51,.92);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 16px;
+      box-shadow: 0 10px 30px rgba(0,0,0,.25);
+      backdrop-filter: blur(10px);
+    }
+    .card h2 { margin: 0 0 12px; font-size: 18px; }
+    .controls { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+    @media (max-width: 620px) { .controls { grid-template-columns: 1fr; } }
+    label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+    select, input, button {
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--panel2);
+      color: var(--text);
+      padding: 12px 13px;
+      font-size: 15px;
+    }
+    button { cursor: pointer; font-weight: 700; transition: transform .08s ease, opacity .2s ease; }
+    button:hover { opacity: .95; }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: .55; cursor: wait; }
+    .rowButtons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+    @media (max-width: 620px) { .rowButtons { grid-template-columns: 1fr; } }
+    .primary { background: linear-gradient(135deg, #2563eb, #06b6d4); }
+    .secondary { background: #243157; }
+    .danger { background: #5a1f2a; }
+    .status {
+      margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.04);
+      color: var(--muted); font-size: 13px; line-height: 1.6; min-height: 48px; white-space: pre-wrap;
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; align-items: center; }
+    .chip { border-radius: 999px; padding: 8px 12px; background: #182345; border: 1px solid var(--border); font-size: 13px; }
+    .resultBox { margin-top: 14px; background: rgba(255,255,255,.03); border: 1px solid var(--border); border-radius: 16px; padding: 14px; }
+    .resultTitle { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+    .balls { display: flex; flex-wrap: wrap; gap: 10px; }
+    .ball {
+      min-width: 50px; height: 50px; padding: 0 12px; display: flex; align-items: center; justify-content: center;
+      border-radius: 999px; background: linear-gradient(135deg, #1d4ed8, #0891b2); font-weight: 800; font-size: 18px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.2);
+    }
+    .history { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow: auto; padding-right: 4px; }
+    .historyItem { border: 1px solid var(--border); border-radius: 14px; padding: 12px; background: rgba(255,255,255,.03); }
+    .historyHead { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+    .historyNums { font-size: 18px; font-weight: 800; letter-spacing: .04em; word-break: break-word; }
+    .miniActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .miniActions button { width: auto; padding: 8px 10px; font-size: 13px; background: #25345f; }
+    .settingLine { margin-top: 14px; padding: 12px; border: 1px solid var(--border); background: rgba(255,255,255,.03); border-radius: 14px; }
+    .toggleLine { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .toggleLine label { margin: 0; color: var(--text); font-size: 14px; }
+    .toggleLine input[type="checkbox"] { width: 20px; height: 20px; accent-color: #06b6d4; }
+    .small { font-size: 12px; color: var(--muted); line-height: 1.6; margin-top: 6px; }
+    .foot { margin-top: 16px; font-size: 12px; color: var(--muted); line-height: 1.7; }
+    .empty { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1 class="title">量子乱数 ロト・ナンバーズ生成器</h1>
+    <p class="sub">取得ボタンを押したその時点で量子乱数を新規取得し、ロト・ナンバーズ用の番号を生成します。バッファやキャッシュは使わず、取得失敗時は生成しません。生成履歴は端末に保存され、CSVでダウンロードできます。</p>
+
+    <div class="grid">
+      <section class="card">
+        <h2>生成</h2>
+        <div class="controls">
+          <div>
+            <label for="gameSelect">種別</label>
+            <select id="gameSelect">
+              <option value="loto7">ロト7（1〜37から7個）</option>
+              <option value="loto6">ロト6（1〜43から6個）</option>
+              <option value="miniloto">ミニロト（1〜31から5個）</option>
+              <option value="numbers3">ナンバーズ3（0〜9を3桁）</option>
+              <option value="numbers4">ナンバーズ4（0〜9を4桁）</option>
+            </select>
+          </div>
+          <div>
+            <label for="setCount">生成セット数</label>
+            <select id="setCount">
+              <option>1</option>
+              <option>2</option>
+              <option>3</option>
+              <option>5</option>
+              <option>10</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="rowButtons" style="grid-template-columns: repeat(2, 1fr);">
+          <button id="generateBtn" class="primary">量子乱数を取得して生成・保存</button>
+          <button id="exportBtn" class="secondary">CSVを保存</button>
+        </div>
+
+        <div class="chips">
+          <div class="chip">履歴件数: <span id="historyCount">0</span></div>
+          <div class="chip">直近の取得元: <span id="sourceLabel">未取得</span></div>
+          <div class="chip">動作モード: 常に新規取得のみ</div>
+        </div>
+
+        <div id="status" class="status">準備完了</div>
+
+        <div class="resultBox">
+          <p class="resultTitle">直近の生成結果</p>
+          <div id="latestResults" class="empty">まだ生成していません</div>
+        </div>
+
+        <div class="foot">
+          <div>・生成のたびに、その場で量子乱数を新規取得します。</div>
+          <div>・取得失敗時はフォールバックせず、生成しません。</div>
+          <div>・CSVには「日時 / 種別 / 番号 / 取得元 / 取得方式」が保存されます。</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>保存履歴</h2>
+        <div class="rowButtons" style="margin-top:0; grid-template-columns: repeat(2, 1fr);">
+          <button id="reloadBtn" class="secondary">履歴を再表示</button>
+          <button id="clearBtn" class="danger">履歴を全削除</button>
+        </div>
+        <div style="height:12px"></div>
+        <div id="history" class="history"></div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const QRNG_META_KEY = 'qrng_meta_v4_live_only';
+    const HISTORY_KEY = 'generated_history_v4_live_only';
+
+    const OLD_QRNG_ENDPOINT = 'https://qrng.anu.edu.au/API/jsonI.php?length=256&type=uint16';
+    const NEW_QRNG_ENDPOINT = 'https://api.quantumnumbers.anu.edu.au?length=256&type=uint16';
+
+    const gameDefs = {
+      loto7: { label: 'ロト7', kind: 'unique', count: 7, min: 1, max: 37 },
+      loto6: { label: 'ロト6', kind: 'unique', count: 6, min: 1, max: 43 },
+      miniloto: { label: 'ミニロト', kind: 'unique', count: 5, min: 1, max: 31 },
+      numbers3: { label: 'ナンバーズ3', kind: 'digits', count: 3 },
+      numbers4: { label: 'ナンバーズ4', kind: 'digits', count: 4 }
+    };
+
+    const els = {
+      gameSelect: document.getElementById('gameSelect'),
+      setCount: document.getElementById('setCount'),
+      generateBtn: document.getElementById('generateBtn'),
+      exportBtn: document.getElementById('exportBtn'),
+      reloadBtn: document.getElementById('reloadBtn'),
+      clearBtn: document.getElementById('clearBtn'),
+      status: document.getElementById('status'),
+      historyCount: document.getElementById('historyCount'),
+      sourceLabel: document.getElementById('sourceLabel'),
+      latestResults: document.getElementById('latestResults'),
+      history: document.getElementById('history')
+    };
+
+    let busy = false;
+
+    function setBusy(flag) {
+      busy = flag;
+      [els.generateBtn, els.exportBtn, els.reloadBtn, els.clearBtn].forEach(btn => btn.disabled = flag);
+      els.gameSelect.disabled = flag;
+      els.setCount.disabled = flag;
+    }
+
+    function setStatus(msg) {
+      els.status.textContent = msg;
+    }
+
+    function saveJson(key, value) {
+      localStorage.setItem(key, JSON.stringify(value));
+    }
+
+    function loadJson(key, fallback) {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback));
+        return parsed ?? fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function saveMeta(meta) { saveJson(QRNG_META_KEY, meta || {}); }
+    function loadMeta() { return loadJson(QRNG_META_KEY, {}); }
+    function loadHistory() { return loadJson(HISTORY_KEY, []); }
+    function saveHistory(history) { saveJson(HISTORY_KEY, Array.isArray(history) ? history.slice(0, 1000) : []); }
+
+    function updateCounters() {
+      const meta = loadMeta();
+      const history = loadHistory();
+      els.historyCount.textContent = String(history.length);
+      els.sourceLabel.textContent = meta.source || '未取得';
+    }
+
+    function formatJpDate(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso || '');
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, { cache: 'no-store', signal: controller.signal });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function normalizeQrngResponse(json) {
+      if (!json || !Array.isArray(json.data) || json.data.length === 0) {
+        throw new Error('量子乱数の形式が不正です');
+      }
+      const arr = json.data.map(v => Number(v)).filter(v => Number.isFinite(v));
+      if (!arr.length) throw new Error('有効な量子乱数がありません');
+      return arr;
+    }
+
+    async function fetchQrngBatch() {
+      const tries = [
+        { url: NEW_QRNG_ENDPOINT, label: 'ANU Quantum Numbers API' },
+        { url: OLD_QRNG_ENDPOINT, label: 'ANU QRNG 旧API' }
+      ];
+
+      const errors = [];
+      for (const t of tries) {
+        for (let i = 0; i < 2; i++) {
+          try {
+            const json = await fetchJsonWithTimeout(t.url, 4500 + i * 1000);
+            const data = normalizeQrngResponse(json);
+            saveMeta({ source: t.label, fetchedAt: new Date().toISOString(), count: data.length });
+            updateCounters();
+            return { source: t.label, data };
+          } catch (err) {
+            errors.push(`${t.label}: ${err.message}`);
+          }
+        }
+      }
+      throw new Error(errors.join('\n'));
+    }
+
+    function buildUniqueNumbersFromPool(def, pool, cursorRef) {
+      const range = def.max - def.min + 1;
+      const out = new Set();
+      while (out.size < def.count) {
+        if (cursorRef.index >= pool.length) throw new Error('取得した量子乱数が不足しました');
+        const q = pool[cursorRef.index++];
+        out.add(def.min + (q % range));
+      }
+      return [...out].sort((a, b) => a - b);
+    }
+
+    function buildDigitStringFromPool(def, pool, cursorRef) {
+      const out = [];
+      while (out.length < def.count) {
+        if (cursorRef.index >= pool.length) throw new Error('取得した量子乱数が不足しました');
+        const q = pool[cursorRef.index++];
+        out.push(String(q % 10));
+      }
+      return out.join('');
+    }
+
+    function generateOne(gameKey, pool, cursorRef) {
+      const def = gameDefs[gameKey];
+      if (!def) throw new Error('未対応の種別です');
+      return def.kind === 'unique' ? buildUniqueNumbersFromPool(def, pool, cursorRef) : buildDigitStringFromPool(def, pool, cursorRef);
+    }
+
+    function addHistoryItem(gameKey, numbers, source) {
+      const def = gameDefs[gameKey];
+      const history = loadHistory();
+      history.unshift({
+        id: crypto.randomUUID(),
+        createdAt: new Date().toISOString(),
+        gameKey,
+        gameLabel: def.label,
+        numbers,
+        source,
+        fetchMode: 'live-only'
+      });
+      saveHistory(history);
+      updateCounters();
+    }
+
+    function renderLatest(items) {
+      els.latestResults.innerHTML = '';
+      if (!items.length) {
+        els.latestResults.textContent = 'まだ生成していません';
+        els.latestResults.className = 'empty';
+        return;
+      }
+      els.latestResults.className = '';
+      items.forEach(item => {
+        const box = document.createElement('div');
+        box.style.marginBottom = '12px';
+        const head = document.createElement('div');
+        head.className = 'resultTitle';
+        head.textContent = `${item.gameLabel} / ${formatJpDate(item.createdAt)}`;
+        box.appendChild(head);
+        const balls = document.createElement('div');
+        balls.className = 'balls';
+        if (Array.isArray(item.numbers)) {
+          item.numbers.forEach(n => {
+            const b = document.createElement('div');
+            b.className = 'ball';
+            b.textContent = String(n).padStart(2, '0');
+            balls.appendChild(b);
+          });
+        } else {
+          item.numbers.split('').forEach(n => {
+            const b = document.createElement('div');
+            b.className = 'ball';
+            b.textContent = n;
+            balls.appendChild(b);
+          });
+        }
+        box.appendChild(balls);
+        els.latestResults.appendChild(box);
+      });
+    }
+
+    function renderHistory() {
+      const history = loadHistory();
+      els.history.innerHTML = '';
+      if (!history.length) {
+        els.history.innerHTML = '<div class="historyItem">履歴はまだありません。</div>';
+        updateCounters();
+        return;
+      }
+
+      history.forEach(item => {
+        const numsText = Array.isArray(item.numbers) ? item.numbers.join(' ') : item.numbers;
+        const div = document.createElement('div');
+        div.className = 'historyItem';
+        div.innerHTML = `
+          <div class="historyHead">
+            <div>${item.gameLabel}</div>
+            <div>${formatJpDate(item.createdAt)}</div>
+          </div>
+          <div class="historyNums">${numsText}</div>
+          <div class="miniActions">
+            <button data-copy="${numsText}">コピー</button>
+            <button data-delete="${item.id}">削除</button>
+          </div>
+          <div style="margin-top:8px;color:var(--muted);font-size:12px;line-height:1.6;">
+            取得元: ${item.source || '不明'} / 取得方式: ${item.fetchMode === 'live-only' ? 'その場で新規取得のみ' : '旧形式データ'}
+          </div>
+        `;
+        els.history.appendChild(div);
+      });
+
+      els.history.querySelectorAll('[data-copy]').forEach(btn => {
+        btn.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(btn.dataset.copy || '');
+            setStatus('番号をコピーしました');
+          } catch {
+            setStatus('コピーできませんでした');
+          }
+        };
+      });
+
+      els.history.querySelectorAll('[data-delete]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.dataset.delete;
+          if (!confirm('この履歴を削除しますか？')) return;
+          const history = loadHistory().filter(x => x.id !== id);
+          saveHistory(history);
+          renderHistory();
+          updateCounters();
+          setStatus('履歴を1件削除しました');
+        };
+      });
+
+      updateCounters();
+    }
+
+    function exportHistoryCsv() {
+      const history = loadHistory();
+      if (!history.length) {
+        setStatus('CSVに出力する履歴がありません');
+        return;
+      }
+      const rows = [['日時', '種別', '番号', '取得元', '取得方式']];
+      history.forEach(item => {
+        rows.push([
+          formatJpDate(item.createdAt),
+          item.gameLabel,
+          Array.isArray(item.numbers) ? item.numbers.join(' ') : item.numbers,
+          item.source || '',
+          item.fetchMode === 'live-only' ? 'その場で新規取得のみ' : '旧形式データ'
+        ]);
+      });
+      const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      a.href = url;
+      a.download = `quantum_loto_history_${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setStatus('CSVを保存しました');
+    }
+
+    async function handleGenerate() {
+      if (busy) return;
+      setBusy(true);
+      const gameKey = els.gameSelect.value;
+      const count = Number(els.setCount.value);
+      setStatus('量子乱数を新規取得しています...');
+      try {
+        const fetched = await fetchQrngBatch();
+        const pool = fetched.data;
+        const cursorRef = { index: 0 };
+        const items = [];
+        for (let i = 0; i < count; i++) {
+          const numbers = generateOne(gameKey, pool, cursorRef);
+          const entry = { createdAt: new Date().toISOString(), gameLabel: gameDefs[gameKey].label, numbers };
+          items.push(entry);
+          addHistoryItem(gameKey, numbers, fetched.source);
+        }
+        renderLatest(items);
+        setStatus(`${gameDefs[gameKey].label} を ${count} セット生成して保存しました
+取得元: ${fetched.source}
+取得方式: その場で新規取得のみ`);
+        renderHistory();
+      } catch (err) {
+        setStatus(`量子乱数の取得に失敗したため、生成しませんでした
+${err.message}`);
+      } finally {
+        updateCounters();
+        setBusy(false);
+      }
+    }
+
+    function clearHistory() {
+
+      if (!confirm('履歴をすべて削除しますか？\nこの操作は元に戻せません。')) return;
+      localStorage.removeItem(HISTORY_KEY);
+      renderHistory();
+      renderLatest([]);
+      updateCounters();
+      setStatus('履歴をすべて削除しました');
+    }
+
+    els.generateBtn.onclick = handleGenerate;
+    els.exportBtn.onclick = exportHistoryCsv;
+    els.reloadBtn.onclick = () => { renderHistory(); setStatus('履歴を再表示しました'); };
+    els.clearBtn.onclick = clearHistory;
+
+    renderHistory();
+    updateCounters();
+    renderLatest([]);
+    setStatus('準備完了\n「量子乱数を取得して生成・保存」を押すと、その時点の量子乱数だけを使って生成します。');
+  </script>
+</body>
+</html>
