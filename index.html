@@ -59,12 +59,15 @@
   .mini{display:flex;gap:8px;margin-top:10px}
   .mini button{padding:8px 14px;font-size:13px}
   .src{margin-top:8px;font-size:12px;color:var(--muted)}
+  .pastBox{margin-top:14px}
+  .hot{margin-top:8px;font-size:13px;color:var(--gold);line-height:1.7;word-break:break-word}
+  .disclaimer{margin-top:12px;font-size:12px;color:var(--muted);line-height:1.7}
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>量子乱数 <span class="accent">ロト・ナンバーズ</span>生成器</h1>
-  <p class="sub">ボタンを押したその時点でANUの量子乱数を新規取得して番号を生成します。取得に失敗したときは生成しません。履歴はこの端末に保存されます。</p>
+  <p class="sub">種別ごとに「量子乱数」「出現傾向」「バランス」の予想方法を選べます。量子乱数はボタンを押したその時点でANUから新規取得し、取得に失敗したときは生成しません。履歴はこの端末に保存されます。</p>
 
   <section class="card">
     <h2>APIキー</h2>
@@ -101,7 +104,26 @@
           <option>5</option><option>10</option>
         </select>
       </div>
+      <div>
+        <label for="methodSelect">予想方法（種別ごとに記憶）</label>
+        <select id="methodSelect">
+          <option value="quantum">量子乱数</option>
+          <option value="trend">出現傾向</option>
+          <option value="balance">バランス</option>
+        </select>
+      </div>
+      <div>
+        <label>方法の説明</label>
+        <div id="methodNote" class="small" style="margin-top:0"></div>
+      </div>
     </div>
+
+    <div id="pastBox" class="pastBox" hidden>
+      <div id="autoDataStatus" class="small" style="margin-top:0">過去データを自動取得しています…</div>
+      <div id="hotNumbers" class="hot"></div>
+    </div>
+
+    <p class="disclaimer">※ 予想は当選を保証しません。過去の出現傾向やバランスの偏りは、次回の当選確率を変えるものではありません。楽しむ範囲でご利用ください。過去データの出典: thekyo.jp / taka-lat.com（公式発表をもとにしたデータで、正確性は保証されません）。</p>
 
     <button id="generateBtn" class="primary">量子乱数を取得して生成</button>
     <div class="row">
@@ -130,6 +152,15 @@
   const HISTORY_KEY = 'generated_history_v4_live_only';
   const META_KEY = 'qrng_meta_v4_live_only';
   const API_KEY_KEY = 'anu_api_key_v1';
+  const METHOD_KEY = 'prediction_method_by_game_v1';
+  const methodDefs = {
+    quantum: { label:'量子乱数', button:'量子乱数を取得して生成',
+      note:'ANUの量子乱数をその場で取得して生成します（APIキー必要）。' },
+    trend:   { label:'出現傾向', button:'出現傾向で予想する',
+      note:'過去の当選番号を自動取得し、出現頻度で重み付けして予想します（APIキー不要）。' },
+    balance: { label:'バランス', button:'バランスで予想する',
+      note:'奇数・偶数、大小、合計、連番のバランスが取れた組み合わせを予想します（APIキー不要）。' }
+  };
   const ENDPOINT = 'https://api.quantumnumbers.anu.edu.au?length=256&type=uint16';
   const SOURCE_LABEL = 'ANU Quantum Numbers API';
   const UINT16_RANGE = 65536;
@@ -143,7 +174,8 @@
   };
 
   const els = {};
-  ['apiKey','toggleKey','keyState','gameSelect','setCount','generateBtn','exportBtn',
+  ['apiKey','toggleKey','keyState','gameSelect','setCount','methodSelect','methodNote',
+   'pastBox','hotNumbers','autoDataStatus','generateBtn','exportBtn',
    'clearBtn','status','historyCount','sourceLabel','latestResults','history']
    .forEach(id => els[id] = document.getElementById(id));
 
@@ -162,7 +194,8 @@
   }
   function setBusy(flag){
     busy = flag;
-    [els.generateBtn, els.exportBtn, els.clearBtn, els.gameSelect, els.setCount]
+    [els.generateBtn, els.exportBtn, els.clearBtn, els.gameSelect, els.setCount,
+     els.methodSelect]
       .forEach(el => el.disabled = flag);
   }
   function updateCounters(){
@@ -251,8 +284,271 @@
     return [...set].sort((a,b) => a-b);
   }
 
+
+  // === PURE-LOGIC-START ===
+  // 端末内の暗号論的乱数（量子乱数ではない）
+  function randUnit(){
+    const a = new Uint32Array(1);
+    crypto.getRandomValues(a);
+    return a[0] / 4294967296;
+  }
+  function randBelow(range){
+    const limit = Math.floor(4294967296 / range) * range;
+    const a = new Uint32Array(1);
+    do { crypto.getRandomValues(a); } while (a[0] >= limit);
+    return a[0] % range;
+  }
+
+  function computeFrequencies(draws, def){
+    if (def.kind === 'digits'){
+      const perPos = Array.from({length: def.count}, () => new Array(10).fill(0));
+      const overall = new Array(10).fill(0);
+      draws.forEach(d => d.forEach((v,i) => { perPos[i][v]++; overall[v]++; }));
+      return { perPos, overall };
+    }
+    const freq = new Array(def.max + 1).fill(0);
+    draws.forEach(d => d.forEach(n => freq[n]++));
+    return { freq };
+  }
+
+  function hotList(draws, def, topN){
+    const f = computeFrequencies(draws, def);
+    const arr = def.kind === 'digits'
+      ? f.overall.map((c,n) => ({ n, c }))
+      : f.freq.map((c,n) => ({ n, c })).filter(x => x.n >= def.min);
+    return arr.sort((a,b) => b.c - a.c || a.n - b.n).slice(0, topN);
+  }
+
+  // 重み付き抽選（重み=頻度+1の平滑化で、未出現の数字も選ばれうる）
+  function weightedPick(candidates, weights){
+    let total = 0;
+    for (const w of weights) total += w;
+    let r = randUnit() * total;
+    for (let i = 0; i < candidates.length; i++){
+      r -= weights[i];
+      if (r < 0) return candidates[i];
+    }
+    return candidates[candidates.length - 1];
+  }
+  function trendOne(def, draws){
+    const f = computeFrequencies(draws, def);
+    if (def.kind === 'digits'){
+      let out = '';
+      for (let i = 0; i < def.count; i++){
+        const cands = [0,1,2,3,4,5,6,7,8,9];
+        out += String(weightedPick(cands, cands.map(d => f.perPos[i][d] + 1)));
+      }
+      return out;
+    }
+    const pool = [];
+    for (let n = def.min; n <= def.max; n++) pool.push(n);
+    const picked = [];
+    while (picked.length < def.count){
+      const n = weightedPick(pool, pool.map(x => f.freq[x] + 1));
+      picked.push(n);
+      pool.splice(pool.indexOf(n), 1);
+    }
+    return picked.sort((a,b) => a-b);
+  }
+
+  // バランス判定。level 0=厳しめ、1=緩め、2=最低限
+  function balanceCheck(def, nums, level){
+    if (def.kind === 'digits'){
+      const d = String(nums).split('').map(Number);
+      if (new Set(d).size === 1) return false;                 // 全て同じ数字は除外
+      if (level < 2){
+        const odd = d.filter(v => v % 2).length;
+        if (odd === 0 || odd === d.length) return false;       // 全奇数・全偶数は除外
+        const asc = d.every((v,i) => i === 0 || v === d[i-1] + 1);
+        const desc = d.every((v,i) => i === 0 || v === d[i-1] - 1);
+        if (asc || desc) return false;                         // 123 / 321 型は除外
+        if (new Set(d).size < d.length - 1) return false;      // 重複は1組まで
+        const sum = d.reduce((a,b) => a+b, 0), mean = 4.5 * d.length;
+        if (Math.abs(sum - mean) > (level === 0 ? 0.35 : 0.55) * mean) return false;
+      }
+      return true;
+    }
+    const odd = nums.filter(v => v % 2).length;
+    const mid = (def.min + def.max) / 2;
+    const low = nums.filter(v => v <= mid).length;
+    const halfTol = level === 0 ? 1.5 : level === 1 ? 2.5 : def.count;
+    if (Math.abs(odd - def.count/2) > halfTol) return false;
+    if (Math.abs(low - def.count/2) > halfTol) return false;
+    const sum = nums.reduce((a,b) => a+b, 0);
+    const mean = def.count * (def.min + def.max) / 2;
+    const band = level === 0 ? 0.15 : level === 1 ? 0.25 : 1;
+    if (Math.abs(sum - mean) > band * mean) return false;
+    let pairs = 0;
+    for (let i = 1; i < nums.length; i++) if (nums[i] === nums[i-1] + 1) pairs++;
+    if (pairs > (level === 0 ? 1 : level === 1 ? 2 : def.count)) return false;
+    return true;
+  }
+  function balanceOne(def){
+    for (let level = 0; level <= 2; level++){
+      for (let attempt = 0; attempt < 3000; attempt++){
+        let nums;
+        if (def.kind === 'digits'){
+          nums = Array.from({length: def.count}, () => randBelow(10)).join('');
+        } else {
+          const pool = [];
+          for (let n = def.min; n <= def.max; n++) pool.push(n);
+          nums = [];
+          while (nums.length < def.count)
+            nums.push(pool.splice(randBelow(pool.length), 1)[0]);
+          nums.sort((a,b) => a-b);
+        }
+        if (balanceCheck(def, nums, level)) return { numbers: nums, level };
+      }
+    }
+    return null; // 到達しない想定（level2はほぼ全て通過）
+  }
+  // === PURE-LOGIC-END ===
+
+  // ---- 予想方法（種別ごとに記憶） ----
+  function loadPerGame(key){ const o = loadJson(key, {}); return (o && typeof o === 'object') ? o : {}; }
+  function currentMethod(){
+    const m = loadPerGame(METHOD_KEY)[els.gameSelect.value];
+    return methodDefs[m] ? m : 'quantum';
+  }
+  // ---- 過去データ自動取得（同一オリジンの data.json。GitHub Actionsが毎日更新） ----
+  let autoData = null;          // data.json の中身
+  let autoDataState = 'idle';   // idle / loading / ok / error
+  let autoDataPromise = null;
+  function ensureAutoData(){
+    if (autoDataState === 'ok') return Promise.resolve(autoData);
+    if (autoDataPromise) return autoDataPromise;
+    autoDataState = 'loading';
+    autoDataPromise = (async () => {
+      try {
+        const res = await fetch('data.json', { cache: 'no-cache' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const json = await res.json();
+        if (!json || typeof json.games !== 'object') throw new Error('形式が不正です');
+        autoData = json;
+        autoDataState = 'ok';
+      } catch (err) {
+        autoData = null;
+        autoDataState = 'error';
+      } finally {
+        autoDataPromise = null;
+        if (currentMethod() === 'trend')
+          updateHotNumbers(gameDefs[els.gameSelect.value]);
+      }
+      return autoData;
+    })();
+    return autoDataPromise;
+  }
+  function autoDraws(gameKey){
+    const g = autoData?.games?.[gameKey];
+    return (g && Array.isArray(g.draws)) ? g : null;
+  }
+  // 過去データは自動取得データ（data.json）のみを使う
+  function effectiveTrendData(gameKey){
+    const g = autoDraws(gameKey);
+    if (g) return { draws: g.draws, meta: g };
+    return { draws: [], meta: null };
+  }
+  function refreshMethodUi(){
+    const method = currentMethod();
+    const def = gameDefs[els.gameSelect.value];
+    els.methodSelect.value = method;
+    els.methodNote.textContent = methodDefs[method].note;
+    els.generateBtn.textContent = methodDefs[method].button;
+    els.pastBox.hidden = method !== 'trend';
+    if (method === 'trend'){
+      updateHotNumbers(def);
+      ensureAutoData();
+    }
+  }
+  function updateHotNumbers(def){
+    const gameKey = els.gameSelect.value;
+    const { draws } = effectiveTrendData(gameKey);
+    const g = autoDraws(gameKey);
+    if (autoDataState === 'loading' || autoDataState === 'idle'){
+      els.autoDataStatus.textContent = '過去データを自動取得しています…';
+    } else if (autoDataState === 'error'){
+      els.autoDataStatus.textContent =
+        '過去データの自動取得に失敗しました。通信環境を確認して、ページを再読み込みしてください。';
+    } else if (g){
+      els.autoDataStatus.textContent =
+        `過去データ自動取得済み: 第${g.latestRound}回（${g.latestDate}）まで・${g.draws.length}回分`;
+    } else {
+      els.autoDataStatus.textContent =
+        'この種別の自動取得データがありません。ページを再読み込みしてください。';
+    }
+    if (!draws.length){
+      els.hotNumbers.textContent = autoDataState === 'error'
+        ? '過去データを取得できていないため、出現傾向では予想できません。'
+        : '過去データを自動取得しています…';
+      return draws;
+    }
+    const hot = hotList(draws, def, 8)
+      .map(x => `${def.kind === 'digits' ? x.n : String(x.n).padStart(2,'0')}(${x.c}回)`)
+      .join(' ');
+    els.hotNumbers.textContent =
+      `自動取得データ ${draws.length} 回分 / よく出ている数字: ${hot}` +
+      (draws.length < 5 ? '（予想には最低5回分必要です）' : '');
+    return draws;
+  }
+  els.methodSelect.addEventListener('change', () => {
+    const all = loadPerGame(METHOD_KEY);
+    all[els.gameSelect.value] = els.methodSelect.value;
+    localStorage.setItem(METHOD_KEY, JSON.stringify(all));
+    refreshMethodUi();
+  });
+  els.gameSelect.addEventListener('change', refreshMethodUi);
+
+  // 出現傾向・バランス（端末内生成、APIキー不要）
+  async function handleLocalGenerate(method){
+    const gameKey = els.gameSelect.value;
+    const def = gameDefs[gameKey];
+    const count = Number(els.setCount.value);
+    let source, criteria = '';
+    const results = [];
+    if (method === 'trend'){
+      if (autoDataState !== 'ok'){
+        setStatus('過去データを自動取得しています…');
+        await ensureAutoData();
+      }
+      const { draws, meta } = effectiveTrendData(gameKey);
+      if (draws.length < 5){
+        setStatus('過去データを取得できなかったため、出現傾向では予想しませんでした。\n通信環境を確認して、ページを再読み込みしてからもう一度お試しください。', 'err');
+        return;
+      }
+      source = `出現傾向（自動取得データ${draws.length}回分・第${meta.latestRound}回まで）`;
+      updateHotNumbers(def);
+      for (let i = 0; i < count; i++) results.push(trendOne(def, draws));
+    } else {
+      source = 'バランス';
+      criteria = def.kind === 'digits'
+        ? '全て同じ数字・全奇数/全偶数・連番型を避け、合計が平均付近'
+        : '奇数/偶数と大小がほぼ半々、合計が平均付近、連番は1組まで';
+      for (let i = 0; i < count; i++){
+        const r = balanceOne(def);
+        if (!r){ setStatus('バランス条件を満たす組み合わせを作れませんでした。もう一度お試しください。', 'err'); return; }
+        results.push(r.numbers);
+      }
+    }
+    const now = new Date().toISOString();
+    const items = results.map(numbers => ({
+      id: crypto.randomUUID(), createdAt: now, gameKey,
+      gameLabel: def.label, numbers, source,
+      method, methodLabel: methodDefs[method].label, fetchMode: 'local-crypto'
+    }));
+    saveHistory(items.concat(loadHistory()));
+    localStorage.setItem(META_KEY, JSON.stringify({ source, fetchedAt: now }));
+    renderLatest(items);
+    renderHistory();
+    setStatus(`${def.label} を ${count} セット予想して保存しました\n方法: ${methodDefs[method].label}` +
+      (criteria ? `\n条件: ${criteria}` : `\n取得元: ${source}`) +
+      `\n※当選を保証するものではありません`, 'ok');
+    updateCounters();
+  }
+
   async function handleGenerate(){
     if (busy) return;
+    const method = currentMethod();
+    if (method !== 'quantum'){ await handleLocalGenerate(method); return; }
     const apiKey = els.apiKey.value.trim();
     if (!apiKey){
       setStatus('APIキーが未入力のため生成しませんでした。\n上の欄にキーを入力してください。キーは quantumnumbers.anu.edu.au で無料発行できます。', 'err');
@@ -284,7 +580,8 @@
       const history = loadHistory();
       const items = results.map(numbers => ({
         id: crypto.randomUUID(), createdAt: now, gameKey,
-        gameLabel: def.label, numbers, source: SOURCE_LABEL, fetchMode: 'live-only'
+        gameLabel: def.label, numbers, source: SOURCE_LABEL,
+        method: 'quantum', methodLabel: methodDefs.quantum.label, fetchMode: 'live-only'
       }));
       saveHistory(items.concat(history));
       localStorage.setItem(META_KEY, JSON.stringify(
@@ -365,7 +662,7 @@
       mini.append(copyBtn, delBtn);
       const src = document.createElement('div');
       src.className = 'src';
-      src.textContent = `取得元: ${item.source || '不明'}`;
+      src.textContent = `方法: ${item.methodLabel || '量子乱数'} / 取得元: ${item.source || '不明'}`;
       div.append(head, nums, mini, src);
       els.history.appendChild(div);
     });
@@ -375,12 +672,14 @@
   function exportCsv(){
     const history = loadHistory();
     if (!history.length){ setStatus('CSVに出力する履歴がありません', 'err'); return; }
-    const rows = [['日時','種別','番号','取得元','取得方式']];
+    const rows = [['日時','種別','方式','番号','取得元','取得方式']];
     history.forEach(item => rows.push([
       formatJpDate(item.createdAt), item.gameLabel,
+      item.methodLabel || '量子乱数',
       Array.isArray(item.numbers) ? item.numbers.join(' ') : item.numbers,
       item.source || '',
-      item.fetchMode === 'live-only' ? 'その場で新規取得のみ' : '旧形式データ'
+      item.fetchMode === 'live-only' ? 'その場で新規取得のみ'
+        : item.fetchMode === 'local-crypto' ? '端末内生成' : '旧形式データ'
     ]));
     const csv = '\uFEFF' + rows.map(r =>
       r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\r\n');
@@ -405,8 +704,9 @@
 
   renderHistory();
   renderLatest([]);
+  refreshMethodUi();
   updateCounters();
-  setStatus('準備完了\nAPIキーを入力して「量子乱数を取得して生成」を押してください。');
+  setStatus('準備完了\n種別と予想方法を選んで生成ボタンを押してください。');
 </script>
 </body>
 </html>
